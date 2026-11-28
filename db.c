@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 int db_open(Database *db, const char *filename) {
@@ -35,4 +36,85 @@ int db_close(Database *db) {
         perror("close");
         return -1;
     }
+    return 0;
+}
+
+int db_add(Database *db, const char *data) {
+    if (db == NULL || data == NULL) {
+        return -1;
+    }
+    if (db->count == db->capacity) {
+        size_t new_cap = db->capacity * 2;
+        IndexEntry *tmp = realloc(db->index, new_cap * sizeof(IndexEntry));
+        if (tmp == NULL) {
+            perror("realloc");
+            return -1;
+        }
+        db->index = tmp;
+        db->capacity = new_cap;
+    }
+    off_t offset = lseek(db->fd, 0, SEEK_END);
+    if (offset == -1) {
+        perror("lseek");
+        return -1;
+    }
+    int new_id = (int)(db->count + 1);
+    char line[1024];
+    int len = snprintf(line, sizeof(line), "%d|1|%s\n", new_id, data);
+    if (len < 0 || (size_t)len >= sizeof(line)) {
+        fprintf(stderr, "Record is too long\n");
+        return -1;
+    }
+    if (write(db->fd, line, len) != len) {
+        perror("write");
+        return -1;
+    }
+    db->index[db->count].id = new_id;
+    db->index[db->count].is_active = 1;
+    db->index[db->count].offset = offset;
+    db->count++;
+
+    return new_id;
+}
+
+int db_get(Database *db, int id, char *out_buf, size_t buf_size) {
+    if (db == NULL || out_buf == NULL || buf_size == 0) {
+        return -1;
+    }
+    if (id < 1 || (size_t)id > db->count) {
+        return -1;
+    }
+    IndexEntry entry = db->index[id - 1];
+    if (entry.is_active == 0) {
+        return -1;
+    }
+    if (lseek(db->fd, entry.offset, SEEK_SET) == -1) {
+        perror("lseek");
+        return -1;
+    }
+    char raw_line[1024];
+    ssize_t bytes_read = read(db->fd, raw_line, sizeof(raw_line) - 1);
+    if (bytes_read <= 0) {
+        perror("read");
+        return -1;
+    }
+    raw_line[bytes_read] = '\0';
+
+    char *newline = strchr(raw_line, '\n');
+    if (newline != NULL) {
+        *newline = '\0';
+    }
+    char *first_pipeline = strchr(raw_line, '|');
+    if (first_pipeline == NULL) {
+        return -1;
+    }
+    char *second_pipeline = strchr(first_pipeline + 1, '|');
+    if (second_pipeline == NULL) {
+        return -1;
+    }
+    const char *text_start = second_pipeline + 1;
+    strncpy(out_buf, text_start, buf_size - 1);
+    out_buf[buf_size - 1] = '\0';
+
+    return 0;
 }

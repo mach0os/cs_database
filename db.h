@@ -19,5 +19,7 @@ typedef struct {
 
 int db_open(Database *db, const char *filename);
 int db_close(Database *db);
+int db_add(Database *db, const char *data);
+int db_get(Database *db, int id, char *out_buf, size_t buf_size);
 
 #endif
