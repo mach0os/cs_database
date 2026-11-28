@@ -1,1 +1,143 @@
 #include "protocol.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+
+
+
+int extract_line(char *stream_buf, size_t *buf_len, char *out_line, size_t max_line_size){
+    char *nl = memchr(stream_buf, '\n', *buf_len);
+
+    if (nl == NULL){
+        return 0;
+    }
+    size_t line_len = nl - stream_buf;
+    size_t copy_len = line_len;
+
+    if (copy_len >= max_line_size){
+        copy_len = max_line_size - 1;
+    }
+
+    memcpy(out_line, stream_buf, copy_len);
+    out_line[copy_len] = '\0';
+    size_t rem = *buf_len - (line_len + 1);
+    memmove(stream_buf, nl + 1, rem);
+    *buf_len = rem;
+    return 1;
+    
+}
+
+
+void handle_command(int client_fd, const char *line){
+    char filename[256];
+    int index;
+    int offset = 0;
+    if (sscanf(line, "OPEN %255s", filename) == 1){
+        printf("Opened file %s\n", filename);
+        write(client_fd, "OK OPENED\n", 9);
+    }
+    else if(sscanf(line, "READ %d", &index) == 1){
+        printf("index %d", index);
+        write(client_fd, "OK READ\n", 8);
+    }
+    else if(strcmp(line, CMD_LIST) == 0){
+        printf("READ");
+        write(client_fd,"OK 0\nEND\n", 9);
+    }
+    else if(sscanf(line, "DELETE %d", &index) == 1){
+        printf("index %d", index);
+        write(client_fd, "OK DELETED\n", 11);
+    }
+    else if(strncmp(line, "APPEND ", 7) == 0 && line[7] != '\0'){
+        printf("APPENDED");
+        write(client_fd, "OK APPENDED\n", 12);
+    }
+    else if (sscanf(line, "WRITE %d %n", &index, &offset) == 1 && line[offset] != '\0') {
+        const char *data = line + offset;
+        printf("Write index %d: %s\n", index, data);
+        write(client_fd, "OK WRITTEN\n", 11);
+    }
+    else{
+        printf("ERR");
+        write(client_fd, "ERR unknown command\n", 20);
+    }
+}
+
+
+int main(){
+    int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+   
+
+    if (server_fd==-1){
+        perror("socket");
+        return 1;
+    }
+
+    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(DEFAULT_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    int soket_id = bind(server_fd, (struct sockaddr*)&addr, sizeof(addr));
+    if (soket_id == -1){
+        perror("bind");
+        close(server_fd);
+        return 1;
+    }
+    int listen_id = listen(server_fd, 5);
+    if (listen_id == -1){
+        perror("listen");
+        close(server_fd);
+        return 1;
+    }
+    int client_fd = accept(server_fd, NULL, NULL);
+    if (client_fd == -1){
+        perror("accept");
+        close(server_fd);
+        return 1;
+    }
+
+    printf("Client connected\n");
+
+
+    char stream_buf[STREAM_BUF_SIZE];
+    size_t buf_len = 0;
+    char line[MAX_LINE_LEN];
+    while(1){
+        if (buf_len >= sizeof(stream_buf)){
+            buf_len = 0;
+            break;
+        }
+        ssize_t bytes_read = read(client_fd, stream_buf + buf_len, sizeof(stream_buf) - buf_len);
+        if (bytes_read < 0){
+            perror("read");
+            break;
+        }
+        else if(bytes_read == 0){
+            printf("Client disconnected\n");
+            break;
+        }
+        else {
+            buf_len += bytes_read;
+            while (extract_line(stream_buf, &buf_len, line, sizeof(line))) {
+                handle_command(client_fd, line);
+        }
+        }
+    }
+    close(client_fd);
+    close(server_fd);
+
+
+    return 0;
+}
