@@ -40,6 +40,8 @@ void handle_command(int client_fd, Database *db, const char *line){
     char filename[256];
     int index;
     int offset = 0;
+    char record_buf[1024];
+    char resp[1100];
     if (sscanf(line, "OPEN %255s", filename) == 1){
         if (db->fd !=-1){
             db_close(db);
@@ -60,32 +62,63 @@ void handle_command(int client_fd, Database *db, const char *line){
             write(client_fd, "ERR db not opened\n", 18);
             return;
         }
-        printf("index %d", index);
-        write(client_fd, "OK READ\n", 8);
+        if (db_get(db, index, record_buf, sizeof(record_buf)) != 0) {
+            write(client_fd, "ERR record not found\n", 21);
+        } else {
+            snprintf(resp, sizeof(resp), "OK %s\n", record_buf);
+            write(client_fd, resp, strlen(resp));
+        }
+        
     }
     else if(strcmp(line, CMD_LIST) == 0){
         if (db->fd == -1) {
             write(client_fd, "ERR db not opened\n", 18);
             return;
         }
-        printf("READ");
-        write(client_fd,"OK 0\nEND\n", 9);
+        size_t active_count = 0;
+        for (size_t i = 0; i < db->count; i++) {
+            if (db->index[i].is_active == 1) {
+                active_count++;
+            }
+        }
+
+        snprintf(resp, sizeof(resp), "OK %zu\n", active_count);
+        write(client_fd, resp, strlen(resp));
+
+        for (size_t i = 0; i < db->count; i++) {
+            if (db->index[i].is_active == 1) {
+                if (db_get(db, db->index[i].id, record_buf, sizeof(record_buf)) == 0) {
+                    snprintf(resp, sizeof(resp), "%d %s\n", db->index[i].id, record_buf);
+                    write(client_fd, resp, strlen(resp));
+                }
+            }
+        }
+        write(client_fd, "END\n", 4);
     }
     else if(sscanf(line, "DELETE %d", &index) == 1){
         if (db->fd == -1) {
             write(client_fd, "ERR db not opened\n", 18);
             return;
         }
-        printf("index %d", index);
-        write(client_fd, "OK DELETED\n", 11);
+        if (db_delete(db, index) == 0){
+            write(client_fd, "OK deleted\n", 11);
+        }
+        else {
+            write(client_fd, "ERR delete failed\n", 18);
+        }
     }
     else if(strncmp(line, "APPEND ", 7) == 0 && line[7] != '\0'){
         if (db->fd == -1) {
             write(client_fd, "ERR db not opened\n", 18);
             return;
         }
-        printf("APPENDED");
-        write(client_fd, "OK APPENDED\n", 12);
+        int new_id = db_add(db, line + 7);
+        if (new_id != -1) {
+            snprintf(resp, sizeof(resp), "OK %d\n", new_id);
+            write(client_fd, resp, strlen(resp));
+        } else {
+            write(client_fd, "ERR append failed\n", 18);
+        }
     }
     else if (sscanf(line, "WRITE %d %n", &index, &offset) == 1 && line[offset] != '\0') {
         if (db->fd == -1) {
@@ -93,8 +126,12 @@ void handle_command(int client_fd, Database *db, const char *line){
             return;
         }        
         const char *data = line + offset;
-        printf("Write index %d: %s\n", index, data);
-        write(client_fd, "OK WRITTEN\n", 11);
+        if (db_update(db, index, data) == 0){
+            write(client_fd, "OK updated\n", 11);
+        }
+        else{
+            write(client_fd, "ERR update failed\n", 18);
+        }
     }
     else{
         printf("ERR");

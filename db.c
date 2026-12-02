@@ -118,3 +118,71 @@ int db_get(Database *db, int id, char *out_buf, size_t buf_size) {
 
     return 0;
 }
+
+
+static int mark_inactive_on_disk(int fd, off_t offset) {
+    if (lseek(fd, offset, SEEK_SET) == -1){
+        return -1;
+    }
+    
+    char header[32];
+    ssize_t n = read(fd, header, sizeof(header) - 1);
+    if (n <= 0) {
+        return -1;
+    }
+    header[n] = '\0';
+
+    char *p = strchr(header, '|');
+    if (p == NULL) {
+        return -1;
+    }
+    off_t flag_pos = offset + (p - header) + 1;
+    if (lseek(fd, flag_pos, SEEK_SET) == -1) {
+        return -1;
+    }
+    if (write(fd, "0", 1) != 1) {
+        return -1;
+    }
+    return 0;
+}
+
+int db_delete(Database *db, int id) {
+    if (db == NULL || id < 1 || (size_t)id > db->count){
+        return -1;
+    }
+    if (db->index[id-1].is_active == 0){
+        return -1;
+    }
+    if (mark_inactive_on_disk(db->fd, db->index[id - 1].offset) != 0) {
+        return -1;
+    }
+    db->index[id - 1].is_active = 0;
+    return 0;
+}
+
+
+int db_update(Database *db, int id, const char *new_data){
+    if (db == NULL || new_data == NULL || id < 1 || (size_t)id > db->count) {
+        return -1;
+    }
+    if (db->index[id - 1].is_active == 0) {
+        return -1;
+    }
+    char line[1024];
+    int len = snprintf(line, sizeof(line), "%d|1|%s\n", id, new_data);
+    if (len < 0 || (size_t)len >= sizeof(line)) {
+        return -1;
+    }
+    off_t new_offset = lseek(db->fd, 0, SEEK_END);
+    if (new_offset == -1) {
+        return -1;
+    }
+    if (write(db->fd, line, len) != len) {
+        return -1;
+    }
+    if (mark_inactive_on_disk(db->fd, db->index[id - 1].offset) != 0){
+        return -1;
+    }
+    db->index[id - 1].offset = new_offset;
+    return 0;
+}
