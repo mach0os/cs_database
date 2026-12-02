@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include "db.h"
 
 
 
@@ -35,31 +36,62 @@ int extract_line(char *stream_buf, size_t *buf_len, char *out_line, size_t max_l
 }
 
 
-void handle_command(int client_fd, const char *line){
+void handle_command(int client_fd, Database *db, const char *line){
     char filename[256];
     int index;
     int offset = 0;
     if (sscanf(line, "OPEN %255s", filename) == 1){
-        printf("Opened file %s\n", filename);
-        write(client_fd, "OK OPENED\n", 9);
+        if (db->fd !=-1){
+            db_close(db);
+            db->fd = -1;
+        }
+        if (db_open(db, filename) == 0){
+            printf("Opened file %s\n", filename);
+            write(client_fd, "OK OPENED\n", 10);
+
+        }
+        else{
+            write(client_fd, "ERR cannot open db\n", 19);
+        }
+        
     }
     else if(sscanf(line, "READ %d", &index) == 1){
+        if (db->fd == -1) {
+            write(client_fd, "ERR db not opened\n", 18);
+            return;
+        }
         printf("index %d", index);
         write(client_fd, "OK READ\n", 8);
     }
     else if(strcmp(line, CMD_LIST) == 0){
+        if (db->fd == -1) {
+            write(client_fd, "ERR db not opened\n", 18);
+            return;
+        }
         printf("READ");
         write(client_fd,"OK 0\nEND\n", 9);
     }
     else if(sscanf(line, "DELETE %d", &index) == 1){
+        if (db->fd == -1) {
+            write(client_fd, "ERR db not opened\n", 18);
+            return;
+        }
         printf("index %d", index);
         write(client_fd, "OK DELETED\n", 11);
     }
     else if(strncmp(line, "APPEND ", 7) == 0 && line[7] != '\0'){
+        if (db->fd == -1) {
+            write(client_fd, "ERR db not opened\n", 18);
+            return;
+        }
         printf("APPENDED");
         write(client_fd, "OK APPENDED\n", 12);
     }
     else if (sscanf(line, "WRITE %d %n", &index, &offset) == 1 && line[offset] != '\0') {
+        if (db->fd == -1) {
+            write(client_fd, "ERR db not opened\n", 18);
+            return;
+        }        
         const char *data = line + offset;
         printf("Write index %d: %s\n", index, data);
         write(client_fd, "OK WRITTEN\n", 11);
@@ -114,6 +146,9 @@ int main(){
     char stream_buf[STREAM_BUF_SIZE];
     size_t buf_len = 0;
     char line[MAX_LINE_LEN];
+    Database db;
+    memset(&db, 0, sizeof(db));
+    db.fd = -1;
     while(1){
         if (buf_len >= sizeof(stream_buf)){
             buf_len = 0;
@@ -131,9 +166,12 @@ int main(){
         else {
             buf_len += bytes_read;
             while (extract_line(stream_buf, &buf_len, line, sizeof(line))) {
-                handle_command(client_fd, line);
+                handle_command(client_fd, &db, line);
         }
         }
+    }
+    if (db.fd != -1){
+        db_close(&db);
     }
     close(client_fd);
     close(server_fd);
