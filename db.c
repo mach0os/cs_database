@@ -5,6 +5,48 @@
 #include <string.h>
 #include <unistd.h>
 
+static int rebuild_index(Database *db) {
+    off_t cur_offset = 0;
+    char file_buf[4096];
+    char line_buf[1024];
+    size_t line_pos = 0;
+    ssize_t n;
+
+    while ((n = read(db->fd, file_buf, sizeof(file_buf))) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (file_buf[i] == '\n') {
+                line_buf[line_pos] = '\0';
+                int rec_id = 0, rec_active = 0;
+                if (sscanf(line_buf, "%d|%d|", &rec_id, &rec_active) == 2) {
+                    if (db->count == db->capacity) {
+                        size_t new_cap = db->capacity * 2;
+                        IndexEntry *tmp = realloc(db->index, new_cap * sizeof(IndexEntry));
+                        if (tmp == NULL) {
+                            perror("realloc");
+                            return -1;
+                        }
+                        db->index = tmp;
+                        db->capacity = new_cap;
+                    }
+                    db->index[db->count].id = rec_id;
+                    db->index[db->count].is_active = rec_active;
+                    db->index[db->count].offset = cur_offset;
+                    db->count++;
+                }
+                cur_offset += (off_t)(line_pos + 1);
+                line_pos = 0;
+            } else if (line_pos < sizeof(line_buf) - 1) {
+                line_buf[line_pos++] = file_buf[i];
+            }
+        }
+    }
+    if (n < 0) {
+        perror("read");
+        return -1;
+    }
+    return 0;
+}
+
 int db_open(Database *db, const char *filename) {
     if (db == NULL || filename == NULL) {
         return -1;
@@ -18,7 +60,13 @@ int db_open(Database *db, const char *filename) {
     db->capacity = 16;
     db->index = malloc(db->capacity * sizeof(IndexEntry));
     if (db->index == NULL) {
-        perror("close");
+        perror("malloc");
+        close(db->fd);
+        return -1;
+    }
+    if (rebuild_index(db) != 0) {
+        free(db->index);
+        db->index = NULL;
         close(db->fd);
         return -1;
     }
@@ -119,12 +167,11 @@ int db_get(Database *db, int id, char *out_buf, size_t buf_size) {
     return 0;
 }
 
-
 static int mark_inactive_on_disk(int fd, off_t offset) {
-    if (lseek(fd, offset, SEEK_SET) == -1){
+    if (lseek(fd, offset, SEEK_SET) == -1) {
         return -1;
     }
-    
+
     char header[32];
     ssize_t n = read(fd, header, sizeof(header) - 1);
     if (n <= 0) {
@@ -147,10 +194,10 @@ static int mark_inactive_on_disk(int fd, off_t offset) {
 }
 
 int db_delete(Database *db, int id) {
-    if (db == NULL || id < 1 || (size_t)id > db->count){
+    if (db == NULL || id < 1 || (size_t)id > db->count) {
         return -1;
     }
-    if (db->index[id-1].is_active == 0){
+    if (db->index[id - 1].is_active == 0) {
         return -1;
     }
     if (mark_inactive_on_disk(db->fd, db->index[id - 1].offset) != 0) {
@@ -160,8 +207,7 @@ int db_delete(Database *db, int id) {
     return 0;
 }
 
-
-int db_update(Database *db, int id, const char *new_data){
+int db_update(Database *db, int id, const char *new_data) {
     if (db == NULL || new_data == NULL || id < 1 || (size_t)id > db->count) {
         return -1;
     }
@@ -180,7 +226,7 @@ int db_update(Database *db, int id, const char *new_data){
     if (write(db->fd, line, len) != len) {
         return -1;
     }
-    if (mark_inactive_on_disk(db->fd, db->index[id - 1].offset) != 0){
+    if (mark_inactive_on_disk(db->fd, db->index[id - 1].offset) != 0) {
         return -1;
     }
     db->index[id - 1].offset = new_offset;

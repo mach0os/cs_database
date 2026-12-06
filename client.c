@@ -54,7 +54,7 @@ int main(void) {
     char input[MAX_LINE_LEN];
     char stream_buf[STREAM_BUF_SIZE];
     size_t buf_len = 0;
-    char response[MAX_LINE_LEN];
+    char response[1100];
 
     while (1) {
         printf("> ");
