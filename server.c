@@ -134,7 +134,7 @@ void handle_command(int client_fd, Database *db, const char *line){
         }
     }
     else{
-        printf("ERR");
+        printf("ERR\n");
         write(client_fd, "ERR unknown command\n", 20);
     }
 }
